@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Real-Time Clock & New Year Fade</title>
+  <style>
+    :root {
+      --bg-color: #090b10;
+      --text-main: #f5f7fa;
+      --text-sub: #94a3b8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      font-family: "Helvetica Neue", Arial, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      position: relative;
+      transition: background 1.5s ease;
+    }
+
+    body.celebrating {
+      background: radial-gradient(circle at center, #2b0909 0%, #090b10 100%);
+    }
+
+    #fx-canvas {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+      opacity: 0;
+      transition: opacity 1.2s ease;
+    }
+    body.celebrating #fx-canvas {
+      opacity: 1;
+    }
+
+    .container {
+      position: relative;
+      z-index: 10;
+      text-align: center;
+      padding: 2rem;
+    }
+
+    .date-display {
+      font-size: clamp(1.1rem, 2.5vw, 1.8rem);
+      color: var(--text-sub);
+      letter-spacing: 0.15em;
+      margin-bottom: 0.5rem;
+    }
+
+    .omisoka-badge {
+      display: none;
+      background: linear-gradient(135deg, #b91c1c, #7f1d1d);
+      color: #fef08a;
+      border: 1px solid #facc15;
+      padding: 0.35rem 1.2rem;
+      border-radius: 999px;
+      font-size: 0.95rem;
+      font-weight: bold;
+      letter-spacing: 0.1em;
+      margin-bottom: 1rem;
+      box-shadow: 0 0 15px rgba(250, 204, 21, 0.3);
+      animation: pulse 2s infinite;
+    }
+
+    .clock-display {
+      font-size: clamp(3.5rem, 12vw, 8.5rem);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.05em;
+      line-height: 1.1;
+      text-shadow: 0 4px 24px rgba(255, 255, 255, 0.12);
+    }
+
+    .countdown-sub {
+      display: none;
+      margin-top: 1rem;
+      font-size: clamp(1rem, 2.2vw, 1.5rem);
+      color: #fde047;
+      letter-spacing: 0.08em;
+    }
+
+    /* 残り数秒時の「音量を上げてください」アニメーション表示 */
+    .volume-alert {
+      display: none;
+      margin: 1.8rem auto 0;
+      padding: 0.85rem 2rem;
+      background: linear-gradient(135deg, rgba(250, 204, 21, 0.2), rgba(234, 88, 12, 0.28));
+      border: 2px solid #facc15;
+      border-radius: 999px;
+      color: #fef08a;
+      font-size: clamp(1.15rem, 2.8vw, 1.7rem);
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      box-shadow: 0 0 25px rgba(250, 204, 21, 0.45);
+      align-items: center;
+      justify-content: center;
+      gap: 0.65rem;
+      width: fit-content;
+      animation: alertPopIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards,
+                 volumeBounce 0.9s infinite ease-in-out 0.5s,
+                 glowPulse 1.5s infinite alternate;
+    }
+
+    .volume-alert.visible {
+      display: flex;
+    }
+
+    .volume-icon {
+      display: inline-block;
+      animation: speakerShake 0.55s infinite ease-in-out;
+    }
+
+    @keyframes alertPopIn {
+      0% { opacity: 0; transform: scale(0.75) translateY(12px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    @keyframes volumeBounce {
+      0%, 100% { transform: translateY(0) scale(1); }
+      50% { transform: translateY(-6px) scale(1.05); }
+    }
+
+    @keyframes glowPulse {
+      0% { box-shadow: 0 0 12px rgba(250, 204, 21, 0.35); border-color: #facc15; }
+      100% { box-shadow: 0 0 34px rgba(250, 204, 21, 0.9); border-color: #ffffff; }
+    }
+
+    @keyframes speakerShake {
+      0%, 100% { transform: rotate(0deg) scale(1); }
+      25% { transform: rotate(-15deg) scale(1.18); }
+      75% { transform: rotate(15deg) scale(1.18); }
+    }
+
+    .new-year-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      background: rgba(9, 11, 16, 0.75);
+      backdrop-filter: blur(6px);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 1.2s ease, visibility 1.2s ease;
+    }
+
+    .new-year-overlay.show {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    .new-year-en {
+      font-size: clamp(2.4rem, 6.5vw, 5rem);
+      font-weight: 800;
+      background: linear-gradient(90deg, #ffd700, #fff8dc, #ffb700);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      letter-spacing: 0.06em;
+      filter: drop-shadow(0 0 18px rgba(255, 215, 0, 0.6));
+      transform: translateY(15px);
+      transition: transform 1.2s ease;
+    }
+
+    .new-year-ja {
+      font-size: clamp(2.8rem, 7.5vw, 5.5rem);
+      font-weight: 900;
+      color: #ffffff;
+      text-shadow: 0 0 20px #ff3b30, 0 0 40px #ffd700;
+      margin-top: 0.4rem;
+      letter-spacing: 0.15em;
+      transform: translateY(15px);
+      transition: transform 1.2s ease 0.15s;
+    }
+
+    .new-year-overlay.show .new-year-en,
+    .new-year-overlay.show .new-year-ja {
+      transform: translateY(0);
+    }
+
+    .controls {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      z-index: 20;
+      display: flex;
+      gap: 8px;
+      opacity: 0.6;
+      transition: opacity 0.3s;
+    }
+    .controls:hover {
+      opacity: 1;
+    }
+
+    button {
+      background: rgba(30, 41, 59, 0.85);
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      cursor: pointer;
+      backdrop-filter: blur(4px);
+    }
+    button:hover {
+      background: rgba(51, 65, 85, 0.95);
+    }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+    }
+  </style>
+</head>
+<body>
+
+  <canvas id="fx-canvas"></canvas>
+
+  <div class="container">
+    <div id="omisoka-badge" class="omisoka-badge">大晦日 SPECIAL COUNTDOWN</div>
+    <div id="date-display" class="date-display">----/--/-- (---)</div>
+    <div id="clock-display" class="clock-display">00:00:00</div>
+    <div id="countdown-sub" class="countdown-sub">新年まであと --時間 --分 --秒</div>
+    <div id="volume-alert" class="volume-alert">
+      <span class="volume-icon">🔊</span>
+      <span>音量を上げてください</span>
+    </div>
+  </div>
+
+  <div id="new-year-overlay" class="new-year-overlay">
+    <div class="new-year-en">Happy New Year</div>
+    <div class="new-year-ja">あけおめ</div>
+  </div>
+
+  <audio id="bgm" src="./haru_no_umi.mp3" preload="auto"></audio>
+
+  <div class="controls">
+    <button id="sound-btn" title="ブラウザ制限解除のため事前に1度クリックしておくと確実に再生されます">🔊 音声待機中</button>
+  </div>
+
+  <script>
+    const dateEl = document.getElementById("date-display");
+    const clockEl = document.getElementById("clock-display");
+    const omisokaBadgeEl = document.getElementById("omisoka-badge");
+    const countdownSubEl = document.getElementById("countdown-sub");
+    const volumeAlertEl = document.getElementById("volume-alert");
+    const overlayEl = document.getElementById("new-year-overlay");
+    const bgm = document.getElementById("bgm");
+    const soundBtn = document.getElementById("sound-btn");
+
+    const weekdays = ["日", "月", "火", "水", "木", "金", "土"];
+    const DISPLAY_DURATION_MS = 8000;
+    const VOLUME_ALERT_SECONDS = 10;
+
+    let triggeredYear = null;
+    let isCelebrating = false;
+    let hideTimer = null;
+    let audioUnlocked = false;
+
+    function unlockAudio() {
+      if (audioUnlocked) return;
+      bgm.play().then(() => {
+        if (!isCelebrating) {
+          bgm.pause();
+          bgm.currentTime = 0;
+        }
+        audioUnlocked = true;
+        soundBtn.textContent = "🔊 音声準備OK";
+      }).catch(() => {
+        soundBtn.textContent = "🔇 クリックで音声有効化";
+      });
+    }
+
+    document.body.addEventListener("click", unlockAudio, { once: true });
+
+    soundBtn.addEventListener("click", () => {
+      if (!bgm.paused) {
+        bgm.pause();
+        bgm.currentTime = 0;
+        soundBtn.textContent = "🔇 音声停止中";
+      } else if (audioUnlocked) {
+        bgm.play();
+        soundBtn.textContent = "🔊 春の海 再生中";
+      } else {
+        unlockAudio();
+      }
+    });
+
+    function triggerNewYearFade() {
+      if (isCelebrating) return;
+      isCelebrating = true;
+
+      volumeAlertEl.classList.remove("visible");
+      document.body.classList.add("celebrating");
+      overlayEl.classList.add("show");
+      startFireworks();
+
+      bgm.currentTime = 0;
+      bgm.play().then(() => {
+        soundBtn.textContent = "🔊 春の海 再生中 (クリックで停止)";
+      }).catch(() => {
+        soundBtn.textContent = "🔇 クリックして春の海を再生";
+      });
+
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
+        overlayEl.classList.remove("show");
+        document.body.classList.remove("celebrating");
+        setTimeout(() => {
+          stopFireworks();
+          isCelebrating = false;
+        }, 1200);
+      }, DISPLAY_DURATION_MS);
+    }
+
+    function pad(num) {
+      return String(num).padStart(2, "0");
+    }
+
+    function updateClock() {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = now.getMonth() + 1;
+      const day = now.getDate();
+      const weekday = weekdays[now.getDay()];
+      const hours = now.getHours();
+      const minutes = now.getMinutes();
+      const seconds = now.getSeconds();
+
+      dateEl.textContent = `${year}/${pad(month)}/${pad(day)} (${weekday})`;
+      clockEl.textContent = `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+
+      if (month === 12 && day === 31) {
+        omisokaBadgeEl.style.display = "inline-block";
+        countdownSubEl.style.display = "block";
+
+        const nextYear = new Date(year + 1, 0, 1, 0, 0, 0);
+        const diff = Math.max(0, Math.ceil((nextYear - now) / 1000));
+        const remH = Math.floor(diff / 3600);
+        const remM = Math.floor((diff % 3600) / 60);
+        const remS = diff % 60;
+
+        countdownSubEl.textContent = `新年まであと ${pad(remH)}時間 ${pad(remM)}分 ${pad(remS)}秒`;
+
+        if (diff > 0 && diff <= VOLUME_ALERT_SECONDS) {
+          volumeAlertEl.classList.add("visible");
+        } else {
+          volumeAlertEl.classList.remove("visible");
+        }
+      } else {
+        omisokaBadgeEl.style.display = "none";
+        countdownSubEl.style.display = "none";
+        volumeAlertEl.classList.remove("visible");
+      }
+
+      if (month === 1 && day === 1 && hours === 0 && minutes === 0 && seconds <= 5) {
+        if (triggeredYear !== year) {
+          triggeredYear = year;
+          triggerNewYearFade();
+        }
+      }
+    }
+
+    setInterval(updateClock, 100);
+    updateClock();
+
+    const canvas = document.getElementById("fx-canvas");
+    const ctx = canvas.getContext("2d");
+    let particles = [];
+    let animId = null;
+
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    function spawnFirework() {
+      const x = Math.random() * canvas.width * 0.8 + canvas.width * 0.1;
+      const y = Math.random() * canvas.height * 0.5 + canvas.height * 0.1;
+      const colors = ["#ffd700", "#ff4d4d", "#ffffff", "#ffae00"];
+      const color = colors[Math.floor(Math.random() * colors.length)];
+
+      for (let i = 0; i < 40; i++) {
+        const angle = (Math.PI * 2 * i) / 40;
+        const speed = Math.random() * 3.5 + 1.5;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          alpha: 1,
+          color,
+          size: Math.random() * 2.5 + 1.5
+        });
+      }
+    }
+
+    function animateFx() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (Math.random() < 0.05) {
+        spawnFirework();
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.04;
+        p.alpha -= 0.016;
+
+        if (p.alpha <= 0) {
+          particles.splice(i, 1);
+          continue;
+        }
+
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      animId = requestAnimationFrame(animateFx);
+    }
+
+    function startFireworks() {
+      if (animId) return;
+      spawnFirework();
+      animateFx();
+    }
+
+    function stopFireworks() {
+      if (animId) {
+        cancelAnimationFrame(animId);
+        animId = null;
+      }
+      particles = [];
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  </script>
+</body>
+</html>
